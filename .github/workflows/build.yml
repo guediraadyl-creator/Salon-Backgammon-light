@@ -1,0 +1,73 @@
+name: APK Android
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Décompresser le projet
+        run: unzip -o salon-backgammon.zip -d projet
+
+      - name: Installer les outils et les polices
+        working-directory: projet
+        run: |
+          npm install --no-audit --no-fund
+          npm run fonts
+
+      - name: Créer le projet Android
+        working-directory: projet
+        run: |
+          npx cap add android
+          npx cap sync android
+
+      - name: Icône, version et signature
+        working-directory: projet
+        run: |
+          cp -r resources/res/. android/app/src/main/res/
+          find android/app/src/main/res -name splash.png -exec cp resources/splash.png {} \;
+          sed -i "s/versionCode 1$/versionCode ${{ github.run_number }}/; s/versionName \"1.0\"/versionName \"1.0.${{ github.run_number }}\"/" android/app/build.gradle
+          cat >> android/app/build.gradle <<'GRADLE'
+
+          android {
+              signingConfigs {
+                  debug {
+                      storeFile file('../../signing/test.keystore')
+                      storePassword 'android'
+                      keyAlias 'androiddebugkey'
+                      keyPassword 'android'
+                  }
+              }
+          }
+          GRADLE
+
+      - name: Compiler l'APK
+        working-directory: projet/android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Publier l'APK dans Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp projet/android/app/build/outputs/apk/debug/app-debug.apk salon-backgammon.apk
+          gh release create "v1.0.${{ github.run_number }}-${{ github.run_attempt }}" salon-backgammon.apk \
+            --title "Salon Backgammon 1.0.${{ github.run_number }}" \
+            --notes "Version de test Android" --latest
